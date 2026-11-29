@@ -17,6 +17,7 @@ from .const import (
     BEWEGUNGSDATEN_ENDPOINT,
     CLIENT_ID,
     METER_READING_ENDPOINT,
+    METERING_POINTS_ENDPOINT,
     REDIRECT_URI,
     TOKEN_ENDPOINT,
 )
@@ -237,6 +238,57 @@ class WienerNetzeApiClient:
 
         _LOGGER.debug("Authentication successful")
         return access_token
+
+    async def fetch_metering_point_device(
+        self,
+        access_token: str,
+        geschaeftspartner: str,
+        zaehlpunktnummer: str,
+    ) -> dict | None:
+        """Fetch meter reading (counter) data."""
+        url = f"{METERING_POINTS_ENDPOINT}/{geschaeftspartner}/meteringpoints-for-ids"
+        json = [
+            {
+                "businessPartnerNumber": geschaeftspartner,
+                "meteringPointNumber": zaehlpunktnummer,
+            }
+        ]
+        params = {
+            "idex": "true",
+            "onlySM": "true",
+            "includeGas": "false",
+        }
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+        }
+
+        try:
+            resp = await self._session.post(url, json=json, params=params, headers=headers)
+        except aiohttp.ClientError as err:
+            raise ApiError(f"Connection error fetching meter point: {err}") from err
+
+        if resp.status != 200:
+            body = await resp.text()
+            _LOGGER.debug("Meter point request failed: status=%s body=%s", resp.status, body)
+            raise ApiError(f"Meter point request failed (HTTP {resp.status}): {body[:300]}")
+
+        try:
+            data = await resp.json()
+        except (aiohttp.ClientError, ValueError) as err:
+            await self._release(resp)
+            raise ApiError(f"Invalid meter point response: {err}") from err
+        try:
+            devices = data[0]["devices"]
+        except (KeyError, IndexError):
+            _LOGGER.debug("Unexpected meter reading response: %s", data)
+            return None
+
+        _LOGGER.debug("Fetched %d devices for meter point", len(devices))
+        return next(
+            (d for d in devices if d.get("removalDate") is None),
+            devices[0] if devices else None,
+        )
 
     async def fetch_bewegungsdaten(
         self,
