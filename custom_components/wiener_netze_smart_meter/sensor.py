@@ -1,5 +1,7 @@
 """Sensor entities for Wiener Netze Smart Meter."""
 
+from datetime import datetime
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -8,11 +10,12 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_ZAEHLPUNKTNUMMER, DOMAIN
+from .const import CONF_ZAEHLPUNKTNUMMER, DOMAIN, PORTAL_URL
 from .coordinator import SmartMeterCoordinator
 
 
@@ -33,24 +36,39 @@ async def async_setup_entry(
     )
 
 
-class SmartMeterDiagnosticSensor(CoordinatorEntity[SmartMeterCoordinator], SensorEntity):
-    """Sensor showing the last run timestamp, with success details in attributes."""
+class SmartMeterEntity(CoordinatorEntity[SmartMeterCoordinator]):
+    """Base entity for Wiener Netze Smart Meter."""
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:database-clock"
+    _attr_has_entity_name = True
 
     def __init__(self, coordinator: SmartMeterCoordinator, zpn: str) -> None:
         super().__init__(coordinator)
         self._zpn = zpn
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, zpn)},
+            name=f"Smart Meter {zpn[-8:]}",
+            configuration_url=PORTAL_URL,
+        )
+
+
+class SmartMeterDiagnosticSensor(SmartMeterEntity, SensorEntity):
+    """Sensor showing the last run timestamp, with success details in attributes."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:database-clock"
+    _attr_name = "Import Status"
+
+    def __init__(self, coordinator: SmartMeterCoordinator, zpn: str) -> None:
+        super().__init__(coordinator, zpn)
         self._attr_unique_id = f"{DOMAIN}_diagnostic_{zpn}"
-        self._attr_name = f"Smart Meter Import Status {zpn[-8:]}"
 
     @property
-    def native_value(self) -> str | None:
+    def native_value(self) -> datetime | None:
         last_run = self.coordinator.last_run
         if last_run is None:
             return None
-        return last_run.get("start")
+        return datetime.fromisoformat(last_run.get("start"))
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -68,19 +86,18 @@ class SmartMeterDiagnosticSensor(CoordinatorEntity[SmartMeterCoordinator], Senso
         return attrs
 
 
-class SmartMeterReadingSensor(CoordinatorEntity[SmartMeterCoordinator], SensorEntity):
+class SmartMeterReadingSensor(SmartMeterEntity, SensorEntity):
     """Sensor showing the latest meter counter value."""
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_icon = "mdi:meter-electric"
+    _attr_name = "Reading"
 
     def __init__(self, coordinator: SmartMeterCoordinator, zpn: str) -> None:
-        super().__init__(coordinator)
-        self._zpn = zpn
+        super().__init__(coordinator, zpn)
         self._attr_unique_id = f"{DOMAIN}_reading_{zpn}"
-        self._attr_name = f"Smart Meter Reading {zpn[-8:]}"
 
     @property
     def native_value(self) -> float | None:

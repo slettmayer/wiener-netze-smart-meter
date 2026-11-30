@@ -25,6 +25,7 @@ from custom_components.wiener_netze_smart_meter.const import (
     AUTHORIZATION_ENDPOINT,
     BEWEGUNGSDATEN_ENDPOINT,
     METER_READING_ENDPOINT,
+    METERING_POINTS_ENDPOINT,
     REDIRECT_URI,
     TOKEN_ENDPOINT,
 )
@@ -169,6 +170,17 @@ async def test_password_auth_reports_an_invalid_token_response(hass, aioclient_m
 
     with pytest.raises(AuthenticationError, match="Invalid token response"):
         await _password_client(hass).authenticate()
+
+
+async def test_fetch_metering_point_device_reports_invalid_json(hass, aioclient_mock):
+    aioclient_mock.post(
+        f"{METERING_POINTS_ENDPOINT}/1/meteringpoints-for-ids?idex=true&onlySM=true&includeGas=false",
+        text="not json",
+        headers={"content-type": "text/html"},
+    )
+
+    with pytest.raises(ApiError, match="Invalid meter point response"):
+        await _cookie_client(hass).fetch_metering_point_device("token", "1", "2")
 
 
 async def test_fetch_bewegungsdaten_reports_invalid_json(hass, aioclient_mock):

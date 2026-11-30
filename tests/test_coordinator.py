@@ -49,6 +49,7 @@ def _fake_client(values: list[dict], readings: list[dict] | None = None, auth_er
     client = AsyncMock()
     client.authenticate.return_value = "token"
     client.authenticate.side_effect = auth_error
+    client.fetch_metering_point_device.return_value = {"devices": [{}]}
     client.fetch_bewegungsdaten.return_value = values
     client.fetch_meter_reading.return_value = readings if readings is not None else [{"messwert": 12345.678}]
     return client

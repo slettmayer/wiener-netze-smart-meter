@@ -18,6 +18,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api_client import ApiError, AuthenticationError, WienerNetzeApiClient
@@ -28,6 +29,7 @@ from .const import (
     DEFAULT_FETCH_DAYS,
     DOMAIN,
     FEED_IN_ROLES,
+    MANUFACTURER_PREFIXES,
     METER_TYPE_FEED_IN,
     ROLE_NAMES,
     ROLES,
@@ -131,6 +133,27 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
             "stats_count": {},
             "failed_roles": [],
         }
+
+        device_registry = dr.async_get(self.hass)
+        if device := async_get_device_entry(
+            device_registry,
+            DOMAIN,
+            self._zaehlpunktnummer,
+            self.config_entry.entry_id,
+        ):
+            try:
+                if active_device := await self._client.fetch_metering_point_device(
+                    access_token, self._geschaeftspartner, self._zaehlpunktnummer
+                ):
+                    device_registry.async_update_device(
+                        device.id,
+                        manufacturer=parse_meter_manufacturer(active_device.get("deviceId")),
+                        model="Smart Meter" if active_device.get("isSmartMeter") else "Meter",
+                        model_id=active_device.get("deviceId"),
+                        serial_number=active_device.get("equipmentNumber"),
+                    )
+            except ApiError as err:
+                _LOGGER.warning("Failed to fetch metering point device: %s", err)
 
         # Fetch and insert statistics for each role
         for rolle in self._roles:
@@ -320,3 +343,33 @@ def _to_finite_float(value: object) -> float | None:
     # float() accepts "nan" and "inf"; neither is a usable energy value, and the
     # recorder and the TOTAL_INCREASING sensor would both take them as real data.
     return number if math.isfinite(number) else None
+
+
+def async_get_device_entry(
+    device_registry: dr.DeviceRegistry,
+    domain: str,
+    identifier: str,
+    config_entry_id: str,
+) -> dr.DeviceEntry | None:
+    """Compatibility helper: return a device entry for one identifier and config entry across HA versions."""
+    get_by_identifier = getattr(device_registry, "async_get_device_by_identifier", None)
+    if callable(get_by_identifier):
+        return get_by_identifier((domain, identifier), config_entry_id)
+
+    # Deprecated variant
+    return device_registry.async_get_device(identifiers={(domain, identifier)})
+
+
+def parse_meter_manufacturer(meter_id: str | None) -> str | None:
+    """Map Wiener Netze meter number prefix to manufacturer.
+
+    `Source <https://www.wienernetze.at/smart-meter-bedienung>`
+    """
+    if not meter_id:
+        return None
+
+    normalized = meter_id.strip().upper()
+    for prefix, manufacturer in MANUFACTURER_PREFIXES:
+        if normalized.startswith(prefix):
+            return f"{manufacturer} (Wiener Netze)"
+    return "Wiener Netze"
