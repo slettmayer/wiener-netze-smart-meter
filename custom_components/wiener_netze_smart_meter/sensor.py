@@ -1,5 +1,7 @@
 """Sensor entities for Wiener Netze Smart Meter."""
 
+from datetime import datetime
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -52,6 +54,7 @@ class SmartMeterEntity(CoordinatorEntity[SmartMeterCoordinator]):
 class SmartMeterDiagnosticSensor(SmartMeterEntity, SensorEntity):
     """Sensor showing the last run timestamp, with success details in attributes."""
 
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:database-clock"
     _attr_name = "Import Status"
@@ -61,11 +64,11 @@ class SmartMeterDiagnosticSensor(SmartMeterEntity, SensorEntity):
         self._attr_unique_id = f"{DOMAIN}_diagnostic_{zpn}"
 
     @property
-    def native_value(self) -> str | None:
+    def native_value(self) -> datetime | None:
         last_run = self.coordinator.last_run
         if last_run is None:
             return None
-        return last_run.get("start")
+        return datetime.fromisoformat(last_run.get("start"))
 
     @property
     def extra_state_attributes(self) -> dict:
