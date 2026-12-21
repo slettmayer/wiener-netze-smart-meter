@@ -262,6 +262,20 @@ async def test_feed_in_to_several_communities_is_summed(hass):
     assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
 
 
+async def test_only_hours_every_community_reports_are_imported(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 8),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 8, wert=0.1), "EG2": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.05)},
+        [("EG1", "U001"), ("EG2", "U001")],
+    )
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+
+
 async def test_the_grid_rest_skips_hours_without_community_data_and_is_never_negative(hass):
     feed_in = _quarter_hours(LOCAL_MIDNIGHT, 8)
     community = _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.3)
@@ -316,6 +330,39 @@ async def test_a_failed_community_fetch_flags_the_run_and_imports_no_partial_sum
     assert response["error"] == "Failed to fetch role(s): U001"
     assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
     assert [s["state"] for s in await _total_statistics(hass, FEED_IN_STATISTIC_ID)] == [1.0]
+
+
+async def test_a_partial_import_on_one_of_several_meters_is_not_reported_as_success(hass):
+    await _setup(hass, _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)))
+    failing = _community_client(_quarter_hours(LOCAL_MIDNIGHT, 4), {}, [("EG1", "U001")])
+    fetch = failing.fetch_bewegungsdaten.side_effect
+
+    async def failing_for_communities(*args):
+        if args[6:]:
+            raise ApiError("HTTP 500")
+        return await fetch(*args)
+
+    failing.fetch_bewegungsdaten.side_effect = failing_for_communities
+    await _setup(hass, failing, {**FEED_IN_DATA, CONF_ZAEHLPUNKTNUMMER: "AT0010000000000000001000087654321"})
+
+    response = await _fetch(hass)
+
+    assert [meter["success"] for meter in response["meters"]] == [True, False]
+    assert response["success"] is False
+
+
+async def test_several_meters_that_all_import_report_success(hass):
+    await _setup(hass, _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)))
+    await _setup(
+        hass,
+        _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)),
+        {**FEED_IN_DATA, CONF_ZAEHLPUNKTNUMMER: "AT0010000000000000001000087654321"},
+    )
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert len(response["meters"]) == 2
 
 
 async def test_a_consumption_meter_does_not_look_up_communities(hass):

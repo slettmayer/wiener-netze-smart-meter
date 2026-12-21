@@ -4,6 +4,7 @@
 
 - Add: feed-in meters in an energy community (EEG/BEG) also import the energy fed into the community as `wiener_netze_smart_meter:feed_in_community_*`, and the rest that goes to the grid as `wiener_netze_smart_meter:feed_in_grid_*`. The integration finds the meter's communities itself; there is nothing to configure. Feed-in to several communities is added up ([#51](https://github.com/slettmayer/wiener-netze-smart-meter/issues/51))
 - Thanks to @gerihouse for the request and the API call that showed the way!
+- Fix: with several meters, the `fetch_data` response reports `success: false` when any meter imported only part of its data; it reported `true` as long as nothing failed outright. Each meter's own result in `meters` is unchanged
 
 ## 2.10.0
 

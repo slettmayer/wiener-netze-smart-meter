@@ -246,7 +246,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         if not community_roles:
             return
 
-        community: dict[datetime, float] = defaultdict(float)
+        per_community: list[dict[datetime, float]] = []
         for eg_id, rolle in community_roles.items():
             try:
                 values = await self._client.fetch_bewegungsdaten(
@@ -264,10 +264,12 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 result["stats_count"][STAT_FEED_IN_COMMUNITY] = 0
                 result["failed_roles"].append(rolle)
                 return
-            for hour, kwh in _aggregate_to_hourly(values).items():
-                community[hour] += kwh
+            per_community.append(_aggregate_to_hourly(values))
 
-        community = dict(community)
+        # Only hours every community reports: a community that has not reported an
+        # hour yet would make its sum too low and the grid rest too high.
+        covered = set.intersection(*(set(hourly) for hourly in per_community))
+        community = {hour: sum(hourly[hour] for hourly in per_community) for hour in covered}
         result["stats_count"][STAT_FEED_IN_COMMUNITY] = await self._insert_statistics(STAT_FEED_IN_COMMUNITY, community)
 
         # Only hours both series cover: an hour the community data does not have yet

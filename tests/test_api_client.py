@@ -273,6 +273,8 @@ async def test_fetch_energy_communities_lists_each_participation_role(hass, aioc
                 "participations": [{"profiles": [{"profileRole": "U01T"}, {"profileRole": "U01T"}]}],
             },
             {"egId": "EG2", "participations": [{"profiles": [{"profileRole": "U001"}, {"other": 1}]}, None]},
+            {"egId": "EG3", "participations": 1},
+            {"egId": "EG4", "participations": [{"profiles": 1}, {"profiles": "U001"}]},
             {"egName": "no id", "participations": [{"profiles": [{"profileRole": "U001"}]}]},
             "garbage",
         ],
@@ -294,6 +296,13 @@ async def test_fetch_energy_communities_treats_not_found_as_no_communities(hass,
     aioclient_mock.get(COMMUNITIES_URL, status=404)
 
     assert await _cookie_client(hass).fetch_energy_communities("token", "1", "2") == []
+
+
+async def test_fetch_energy_communities_reports_a_timeout_as_an_api_error(hass, aioclient_mock):
+    aioclient_mock.get(COMMUNITIES_URL, exc=TimeoutError())
+
+    with pytest.raises(ApiError, match="Timeout fetching energy communities"):
+        await _cookie_client(hass).fetch_energy_communities("token", "1", "2")
 
 
 async def test_fetch_energy_communities_reports_other_errors(hass, aioclient_mock):

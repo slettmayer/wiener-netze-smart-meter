@@ -356,6 +356,22 @@ class WienerNetzeApiClient:
         zaehlpunktnummer: str,
     ) -> list[tuple[str, str]]:
         """Fetch the meter's energy community participations as (egId, profile role) pairs."""
+        try:
+            data = await self._get_energy_communities(access_token, geschaeftspartner, zaehlpunktnummer)
+        except TimeoutError as err:
+            raise ApiError("Timeout fetching energy communities") from err
+
+        participations = _parse_participations(data)
+        _LOGGER.debug("Fetched energy community participations: %s", participations)
+        return participations
+
+    async def _get_energy_communities(
+        self,
+        access_token: str,
+        geschaeftspartner: str,
+        zaehlpunktnummer: str,
+    ) -> object:
+        """Request the meter's energy communities and return the decoded JSON, or [] when there are none."""
         url = f"{ZAEHLPUNKTE_ENDPOINT}/{geschaeftspartner}/{zaehlpunktnummer}/energiegemeinschaften"
         headers = {
             "Authorization": f"Bearer {access_token}",
@@ -377,26 +393,10 @@ class WienerNetzeApiClient:
             raise ApiError(f"Energy communities request failed (HTTP {resp.status}): {body[:300]}")
 
         try:
-            data = await resp.json()
+            return await resp.json()
         except (aiohttp.ClientError, ValueError) as err:
             await self._release(resp)
             raise ApiError(f"Invalid energy communities response: {err}") from err
-
-        participations: list[tuple[str, str]] = []
-        for community in data if isinstance(data, list) else []:
-            if not isinstance(community, dict) or not isinstance(community.get("egId"), str):
-                continue
-            for participation in community.get("participations") or []:
-                if not isinstance(participation, dict):
-                    continue
-                for profile in participation.get("profiles") or []:
-                    role = profile.get("profileRole") if isinstance(profile, dict) else None
-                    pair = (community["egId"], role)
-                    if isinstance(role, str) and pair not in participations:
-                        participations.append(pair)
-
-        _LOGGER.debug("Fetched energy community participations: %s", participations)
-        return participations
 
     async def fetch_meter_reading(
         self,
@@ -440,6 +440,28 @@ class WienerNetzeApiClient:
 
         _LOGGER.debug("Fetched %d meter readings", len(messwerte))
         return messwerte
+
+
+def _parse_participations(data: object) -> list[tuple[str, str]]:
+    """Return the (egId, profile role) pairs of an energy communities response, skipping malformed entries."""
+    participations: list[tuple[str, str]] = []
+    for community in data if isinstance(data, list) else []:
+        if not isinstance(community, dict) or not isinstance(community.get("egId"), str):
+            continue
+        for participation in _list(community.get("participations")):
+            if not isinstance(participation, dict):
+                continue
+            for profile in _list(participation.get("profiles")):
+                role = profile.get("profileRole") if isinstance(profile, dict) else None
+                pair = (community["egId"], role)
+                if isinstance(role, str) and pair not in participations:
+                    participations.append(pair)
+    return participations
+
+
+def _list(value: object) -> list:
+    """Return value when it is a list, else an empty list."""
+    return value if isinstance(value, list) else []
 
 
 def _wh_to_kwh(value: dict) -> dict:
