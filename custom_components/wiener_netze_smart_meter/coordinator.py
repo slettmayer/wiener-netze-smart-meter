@@ -196,7 +196,9 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 rolle,
             )
 
-        if self._is_feed_in:
+        # Without E002 there is no grid rest, and the community series alone would
+        # move ahead of it.
+        if self._is_feed_in and ROLLE_FEED_IN not in result["failed_roles"]:
             await self._import_community_feed_in(access_token, von, bis, result, hourly_by_role.get(ROLLE_FEED_IN))
 
         # Fetch meter reading

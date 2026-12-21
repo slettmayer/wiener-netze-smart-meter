@@ -399,6 +399,25 @@ async def test_several_meters_that_all_import_report_success(hass):
     assert len(response["meters"]) == 2
 
 
+async def test_community_feed_in_is_not_imported_when_the_feed_in_fetch_fails(hass):
+    client = _community_client([], {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1)}, [("EG1", "U001")])
+    fetch = client.fetch_bewegungsdaten.side_effect
+
+    async def failing_for_feed_in(*args):
+        if not args[6:]:
+            raise ApiError("HTTP 500")
+        return await fetch(*args)
+
+    client.fetch_bewegungsdaten.side_effect = failing_for_feed_in
+    await _setup(hass, client, FEED_IN_DATA)
+
+    with pytest.raises(HomeAssistantError, match="E002"):
+        await _fetch(hass)
+
+    client.fetch_energy_communities.assert_not_awaited()
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+
+
 async def test_a_consumption_meter_does_not_look_up_communities(hass):
     client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
     await _setup(hass, client)
