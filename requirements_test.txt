@@ -1,5 +1,5 @@
 # Tracks HA core — bump together with .python-version (currently Python 3.14).
-# 0.13.366 resolves Home Assistant 2026.9.3.
+# 0.13.375 resolves Home Assistant 2026.10.4.
 #
 # HTTP is never mocked at the aiohttp level here: tests patch the API client
 # instead. If that changes, use this package's own AiohttpClientMocker rather
