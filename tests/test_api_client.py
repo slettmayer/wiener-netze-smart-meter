@@ -5,6 +5,8 @@ HTTP is mocked with the test package's own AiohttpClientMocker (the
 that do not patch the API client itself.
 """
 
+import json
+
 import aiohttp
 import pytest
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -25,6 +27,7 @@ from custom_components.wiener_netze_smart_meter.const import (
     AUTHORIZATION_ENDPOINT,
     BEWEGUNGSDATEN_ENDPOINT,
     METER_READING_ENDPOINT,
+    METERING_POINTS_ENDPOINT,
     REDIRECT_URI,
     TOKEN_ENDPOINT,
 )
@@ -169,6 +172,39 @@ async def test_password_auth_reports_an_invalid_token_response(hass, aioclient_m
 
     with pytest.raises(AuthenticationError, match="Invalid token response"):
         await _password_client(hass).authenticate()
+
+
+async def test_fetch_metering_point_device_reports_invalid_json(hass, aioclient_mock):
+    aioclient_mock.post(
+        METERING_POINT_URL,
+        text="not json",
+        headers={"content-type": "text/html"},
+    )
+
+    with pytest.raises(ApiError, match="Invalid meter point response"):
+        await _cookie_client(hass).fetch_metering_point_device("token", "1", "2")
+
+
+METERING_POINT_URL = f"{METERING_POINTS_ENDPOINT}/1/meteringpoints-for-ids?idex=true&onlySM=true&includeGas=false"
+
+
+async def test_fetch_metering_point_device_returns_the_installed_device(hass, aioclient_mock):
+    removed = {"deviceId": "SMS0000000000001", "removalDate": "2024-01-01"}
+    installed = {"deviceId": "LGZ0000000000002", "removalDate": None}
+    aioclient_mock.post(METERING_POINT_URL, json=[{"devices": [removed, installed]}])
+
+    assert await _cookie_client(hass).fetch_metering_point_device("token", "1", "2") == installed
+
+
+@pytest.mark.parametrize(
+    "response",
+    [None, [], {}, "text", [None], [{}], [{"devices": None}], [{"devices": []}], [{"devices": [None, "x", 1]}]],
+    ids=repr,
+)
+async def test_fetch_metering_point_device_returns_none_for_an_unexpected_shape(hass, aioclient_mock, response):
+    aioclient_mock.post(METERING_POINT_URL, text=json.dumps(response), headers={"content-type": "application/json"})
+
+    assert await _cookie_client(hass).fetch_metering_point_device("token", "1", "2") is None
 
 
 async def test_fetch_bewegungsdaten_reports_invalid_json(hass, aioclient_mock):

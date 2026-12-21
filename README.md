@@ -91,10 +91,14 @@ data:
 
 ### Entities
 
+Both sensors belong to one **Smart Meter** device per metering point, which also shows the meter's manufacturer, model and serial number once data has been fetched.
+
 | Entity | Type | Description |
 |--------|------|-------------|
-| `sensor.smart_meter_reading_*` | Energy | Meter counter value (kWh) |
-| `sensor.smart_meter_import_status_*` | Diagnostic | Last import timestamp + imported hours per role |
+| `sensor.smart_meter_*_reading` | Energy | Meter counter value (kWh) |
+| `sensor.smart_meter_*_import_status` | Diagnostic | Last import timestamp + imported hours per role |
+
+Installs set up before the device was added keep their entity IDs (`sensor.smart_meter_reading_*`, `sensor.smart_meter_import_status_*`).
 
 ### External Statistics (Energy Dashboard)
 

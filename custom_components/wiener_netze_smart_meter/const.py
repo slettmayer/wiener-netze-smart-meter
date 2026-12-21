@@ -7,11 +7,19 @@ AUTHORIZATION_ENDPOINT = "https://log.wien/auth/realms/logwien/protocol/openid-c
 TOKEN_ENDPOINT = "https://log.wien/auth/realms/logwien/protocol/openid-connect/token"
 CLIENT_ID = "wn-smartmeter"
 REDIRECT_URI = "https://smartmeter-web.wienernetze.at"
+PORTAL_URL = REDIRECT_URI
 
 # Smart Meter API
 API_BASE_URL = "https://service.wienernetze.at/sm/api"
+METERING_POINTS_ENDPOINT = f"{API_BASE_URL}/user/meteringpoints"
 BEWEGUNGSDATEN_ENDPOINT = f"{API_BASE_URL}/user/messwerte/bewegungsdaten"
 METER_READING_ENDPOINT = f"{API_BASE_URL}/user/messwerte/meterReading"
+
+MANUFACTURER_PREFIXES = (
+    ("SMS", "Siemens"),
+    ("LGZ", "Landis+Gyr"),
+    ("ISK", "ISKRA"),
+)
 
 # Data roles
 ROLLE_TOTAL = "V002"  # Gesamtverbrauch (total consumption)
