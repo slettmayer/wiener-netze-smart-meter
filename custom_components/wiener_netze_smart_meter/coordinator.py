@@ -239,32 +239,43 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.warning("Failed to fetch energy communities: %s", err)
             return
 
-        community_roles: dict[str, str] = {}
+        community_roles: dict[str, list[str]] = {}
         for eg_id, rolle in participations:
             if rolle in COMMUNITY_FEED_IN_ROLES:
-                community_roles.setdefault(eg_id, rolle)
+                community_roles.setdefault(eg_id, []).append(rolle)
         if not community_roles:
             return
 
         per_community: list[dict[datetime, float]] = []
-        for eg_id, rolle in community_roles.items():
-            try:
-                values = await self._client.fetch_bewegungsdaten(
-                    access_token,
-                    self._geschaeftspartner,
-                    self._zaehlpunktnummer,
-                    rolle,
-                    von,
-                    bis,
-                    eg_id,
-                )
-            except ApiError as err:
-                # Without every community the community sum would be too low and the grid rest too high.
-                _LOGGER.warning("Failed to fetch %s for energy community %s: %s", rolle, eg_id, err)
-                result["stats_count"][STAT_FEED_IN_COMMUNITY] = 0
-                result["failed_roles"].append(rolle)
-                return
-            per_community.append(_aggregate_to_hourly(values))
+        for eg_id, roles in community_roles.items():
+            # A community may list both roles; only one of them carries data.
+            for rolle in roles:
+                try:
+                    values = await self._client.fetch_bewegungsdaten(
+                        access_token,
+                        self._geschaeftspartner,
+                        self._zaehlpunktnummer,
+                        rolle,
+                        von,
+                        bis,
+                        eg_id,
+                    )
+                except ApiError as err:
+                    # Without every community the community sum would be too low and the grid rest too high.
+                    _LOGGER.warning("Failed to fetch %s for energy community %s: %s", rolle, eg_id, err)
+                    result["stats_count"][STAT_FEED_IN_COMMUNITY] = 0
+                    result["failed_roles"].append(rolle)
+                    return
+                if hourly := _aggregate_to_hourly(values):
+                    per_community.append(hourly)
+                    break
+            else:
+                # Listed but silent for the whole window, e.g. a participation that
+                # ended: counting it would leave no hour that every community reports.
+                _LOGGER.info("Energy community %s reported no feed-in in the fetched period", eg_id)
+
+        if not per_community:
+            return
 
         # Only hours every community reports: a community that has not reported an
         # hour yet would make its sum too low and the grid rest too high.

@@ -276,6 +276,40 @@ async def test_only_hours_every_community_reports_are_imported(hass):
     assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
 
 
+async def test_a_community_without_any_data_does_not_block_the_others(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1), "EG2": []},
+        [("EG1", "U001"), ("EG2", "U001")],
+    )
+    entry = await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.6])
+    assert hass.data[DOMAIN][entry.entry_id].data["stats_count"][ROLLE_FEED_IN] == 1
+
+
+async def test_a_community_listing_both_roles_uses_the_one_with_data(hass):
+    client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
+    client.fetch_energy_communities.return_value = [("EG1", "U001"), ("EG1", "U01T")]
+
+    async def fetch_bewegungsdaten(token, gp, zpn, rolle, von, bis, eg_id=None):
+        if eg_id is None:
+            return _quarter_hours(LOCAL_MIDNIGHT, 4)
+        return _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1) if rolle == "U01T" else []
+
+    client.fetch_bewegungsdaten.side_effect = fetch_bewegungsdaten
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert _requested_roles(client) == [ROLLE_FEED_IN, "U001", "U01T"]
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
+
+
 async def test_the_grid_rest_skips_hours_without_community_data_and_is_never_negative(hass):
     feed_in = _quarter_hours(LOCAL_MIDNIGHT, 8)
     community = _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.3)
