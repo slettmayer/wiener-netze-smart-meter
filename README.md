@@ -22,10 +22,10 @@ Home Assistant custom component that fetches energy consumption data from the Wi
 |---|---|---|
 | Statistics per consumption meter | Total, grid (Restnetzbezug) and PV self-consumption (Eigendeckung), separately | Total consumption |
 | Login | log.wien username and password, or the `KEYCLOAK_IDENTITY` cookie when the password login fails | Username and password |
-| Fetching | On demand with `fetch_data`, usually from an automation; backfills up to 3 years in one call | Automatic, at most once a day |
+| Fetching | On demand with `fetch_data`, usually from an automation; backfills up to 3 years in one call | Automatic: polls every 6 hours, imports statistics once the newest stored hour is over 24 hours old |
 | Meter setup | One entry per meter, entered by hand | Finds all active meters at login |
 
-Choose this integration if you have a PV system or share in an energy community (Energiegemeinschaft) and want to see grid and PV parts apart, or if the password login does not work for you. Choose wnsm if you want automatic polling with no automation to set up.
+Choose this integration if you have a PV system or share in an energy community (Energiegemeinschaft) and want to see grid and PV parts apart, or if the password login does not work for you. Choose wnsm if you want automatic fetching with no automation to set up.
 
 ## Installation
 
