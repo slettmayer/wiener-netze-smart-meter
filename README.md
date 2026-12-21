@@ -14,6 +14,19 @@ Home Assistant custom component that fetches energy consumption data from the Wi
 - Service action `wiener_netze_smart_meter.fetch_data` with configurable `days` parameter — no automatic polling, fully controlled via HA automations
 - Two auth methods: KEYCLOAK_IDENTITY cookie or username/password
 
+## Compared with WienerNetzeSmartmeter (`wnsm`)
+
+[WienerNetzeSmartmeter](https://github.com/DarwinsBuddy/WienerNetzeSmartmeter) is the older, widely used integration for the same portal. Both import hourly external statistics for the Energy Dashboard. They differ here (compared with wnsm v1.9.1):
+
+| | This integration | wnsm |
+|---|---|---|
+| Statistics per consumption meter | Total, grid (Restnetzbezug) and PV self-consumption (Eigendeckung), separately | Total consumption |
+| Login | log.wien username and password, or the `KEYCLOAK_IDENTITY` cookie when the password login fails | Username and password |
+| Fetching | On demand with `fetch_data`, usually from an automation; backfills up to 3 years in one call | Automatic: polls every 6 hours, imports statistics once the newest stored hour is over 24 hours old |
+| Meter setup | One entry per meter, entered by hand | Finds all active meters at login |
+
+Choose this integration if you have a PV system or share in an energy community (Energiegemeinschaft) and want to see grid and PV parts apart, or if the password login does not work for you. Choose wnsm if you want automatic fetching with no automation to set up.
+
 ## Installation
 
 ### HACS (recommended)
