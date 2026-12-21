@@ -245,9 +245,9 @@ class WienerNetzeApiClient:
         geschaeftspartner: str,
         zaehlpunktnummer: str,
     ) -> dict | None:
-        """Fetch meter reading (counter) data."""
+        """Fetch the installed device of a metering point, or None if the response has none."""
         url = f"{METERING_POINTS_ENDPOINT}/{geschaeftspartner}/meteringpoints-for-ids"
-        json = [
+        payload = [
             {
                 "businessPartnerNumber": geschaeftspartner,
                 "meteringPointNumber": zaehlpunktnummer,
@@ -264,7 +264,7 @@ class WienerNetzeApiClient:
         }
 
         try:
-            resp = await self._session.post(url, json=json, params=params, headers=headers)
+            resp = await self._session.post(url, json=payload, params=params, headers=headers)
         except aiohttp.ClientError as err:
             raise ApiError(f"Connection error fetching meter point: {err}") from err
 
@@ -279,9 +279,9 @@ class WienerNetzeApiClient:
             await self._release(resp)
             raise ApiError(f"Invalid meter point response: {err}") from err
         try:
-            devices = data[0]["devices"]
-        except (KeyError, IndexError):
-            _LOGGER.debug("Unexpected meter reading response: %s", data)
+            devices = [d for d in data[0]["devices"] if isinstance(d, dict)]
+        except (KeyError, IndexError, TypeError):
+            _LOGGER.debug("Unexpected meter point response: %s", data)
             return None
 
         _LOGGER.debug("Fetched %d devices for meter point", len(devices))

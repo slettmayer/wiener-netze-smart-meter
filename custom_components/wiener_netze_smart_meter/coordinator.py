@@ -145,12 +145,13 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 if active_device := await self._client.fetch_metering_point_device(
                     access_token, self._geschaeftspartner, self._zaehlpunktnummer
                 ):
+                    device_id = _text(active_device.get("deviceId"))
                     device_registry.async_update_device(
                         device.id,
-                        manufacturer=parse_meter_manufacturer(active_device.get("deviceId")),
+                        manufacturer=parse_meter_manufacturer(device_id),
                         model="Smart Meter" if active_device.get("isSmartMeter") else "Meter",
-                        model_id=active_device.get("deviceId"),
-                        serial_number=active_device.get("equipmentNumber"),
+                        model_id=device_id,
+                        serial_number=_text(active_device.get("equipmentNumber")),
                     )
             except ApiError as err:
                 _LOGGER.warning("Failed to fetch metering point device: %s", err)
@@ -343,6 +344,11 @@ def _to_finite_float(value: object) -> float | None:
     # float() accepts "nan" and "inf"; neither is a usable energy value, and the
     # recorder and the TOTAL_INCREASING sensor would both take them as real data.
     return number if math.isfinite(number) else None
+
+
+def _text(value: object) -> str | None:
+    """Return a non-empty string from the API, or None for anything else."""
+    return value if isinstance(value, str) and value else None
 
 
 def async_get_device_entry(

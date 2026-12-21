@@ -8,6 +8,7 @@ from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.wiener_netze_smart_meter.api_client import ApiError, AuthenticationError
@@ -20,9 +21,13 @@ from custom_components.wiener_netze_smart_meter.const import (
     ROLLE_FEED_IN,
     SERVICE_FETCH_DATA,
 )
-from custom_components.wiener_netze_smart_meter.coordinator import _aggregate_to_hourly, _parse_meter_reading
+from custom_components.wiener_netze_smart_meter.coordinator import (
+    _aggregate_to_hourly,
+    _parse_meter_reading,
+    parse_meter_manufacturer,
+)
 
-from .conftest import COOKIE_DATA, make_entry
+from .conftest import COOKIE_DATA, ZAEHLPUNKTNUMMER, make_entry
 
 TOTAL_STATISTIC_ID = f"{DOMAIN}:total_12345678"
 FEED_IN_STATISTIC_ID = f"{DOMAIN}:feed_in_12345678"
@@ -30,6 +35,8 @@ FEED_IN_STATISTIC_ID = f"{DOMAIN}:feed_in_12345678"
 # Local midnight in Vienna during summer time is 22:00 UTC, which is exactly how
 # the API reports it: `"zeitpunktVon": "2026-09-19T22:00:00Z"`.
 LOCAL_MIDNIGHT = datetime(2026, 9, 19, 22, tzinfo=UTC)
+
+METER_DEVICE = {"deviceId": "LGZ0000000000001", "equipmentNumber": "000000001", "isSmartMeter": True}
 
 
 def _quarter_hours(start: datetime, count: int, wert: object = 0.25) -> list[dict]:
@@ -49,7 +56,7 @@ def _fake_client(values: list[dict], readings: list[dict] | None = None, auth_er
     client = AsyncMock()
     client.authenticate.return_value = "token"
     client.authenticate.side_effect = auth_error
-    client.fetch_metering_point_device.return_value = {"devices": [{}]}
+    client.fetch_metering_point_device.return_value = METER_DEVICE
     client.fetch_bewegungsdaten.return_value = values
     client.fetch_meter_reading.return_value = readings if readings is not None else [{"messwert": 12345.678}]
     return client
@@ -131,6 +138,59 @@ async def test_fetch_imports_hourly_statistics(hass):
     assert response["success"] is True
     stats = await _total_statistics(hass)
     assert [s["state"] for s in stats] == [1.0, 1.0]
+
+
+def _meter_device(hass, entry) -> dr.DeviceEntry | None:
+    return dr.async_get(hass).async_get_device_by_identifier((DOMAIN, ZAEHLPUNKTNUMMER), entry.entry_id)
+
+
+async def test_fetch_fills_in_the_meter_device(hass):
+    entry = await _setup(hass, _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)))
+
+    await _fetch(hass)
+
+    device = _meter_device(hass, entry)
+    assert device.name == "Smart Meter 12345678"
+    assert device.manufacturer == "Landis+Gyr (Wiener Netze)"
+    assert device.model == "Smart Meter"
+    assert device.model_id == "LGZ0000000000001"
+    assert device.serial_number == "000000001"
+
+
+@pytest.mark.parametrize(
+    "device_lookup",
+    [
+        {"side_effect": ApiError("boom")},
+        {"return_value": None},
+        {"return_value": {"deviceId": 1, "equipmentNumber": []}},
+    ],
+    ids=["api-error", "no-device", "malformed-device"],
+)
+async def test_a_failed_device_lookup_does_not_stop_the_import(hass, device_lookup):
+    client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 8))
+    client.fetch_metering_point_device.configure_mock(**device_lookup)
+    await _setup(hass, client)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    stats = await _total_statistics(hass)
+    assert [s["state"] for s in stats] == [1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    ("meter_id", "expected"),
+    [
+        ("SMS123", "Siemens (Wiener Netze)"),
+        (" lgz123 ", "Landis+Gyr (Wiener Netze)"),
+        ("ISK123", "ISKRA (Wiener Netze)"),
+        ("XYZ123", "Wiener Netze"),
+        (None, None),
+        ("", None),
+    ],
+)
+def test_the_manufacturer_is_derived_from_the_meter_id(meter_id, expected):
+    assert parse_meter_manufacturer(meter_id) == expected
 
 
 def _requested_roles(client) -> list[str]:
