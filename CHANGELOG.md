@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.0
+
+- Add: both sensors now belong to a **Smart Meter** device per metering point, which shows the meter's manufacturer, model and serial number after the next data fetch. Existing installs keep their entity IDs; only the displayed names change, e.g. "Smart Meter Reading 12345678" becomes "Smart Meter 12345678 Reading". New installs get `sensor.smart_meter_<id>_reading` and `sensor.smart_meter_<id>_import_status`
+- Change: the Import Status sensor is a timestamp sensor, so the UI shows the last run as relative time ("5 minutes ago"). Its history is kept; the state now has second instead of microsecond precision
+- Thanks to @Bungeefan for the device support and the timestamp sensor ([#55](https://github.com/slettmayer/wiener-netze-smart-meter/pull/55), [#56](https://github.com/slettmayer/wiener-netze-smart-meter/pull/56))!
+
 ## 2.9.0
 
 - Add: the `fetch_data` service accepts up to 1095 days (3 years), the full history the Wiener Netze Smart Meter portal keeps; the limit was 365 days
