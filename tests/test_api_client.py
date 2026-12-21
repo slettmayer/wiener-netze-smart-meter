@@ -30,6 +30,7 @@ from custom_components.wiener_netze_smart_meter.const import (
     METERING_POINTS_ENDPOINT,
     REDIRECT_URI,
     TOKEN_ENDPOINT,
+    ZAEHLPUNKTE_ENDPOINT,
 )
 
 LOGIN_ACTION = "https://log.wien/auth/realms/logwien/login-actions/authenticate"
@@ -248,6 +249,58 @@ async def test_fetch_bewegungsdaten_passes_a_non_numeric_wh_value_through(hass, 
     values = await _cookie_client(hass).fetch_bewegungsdaten("token", "1", "2", "E002", "von", "bis")
 
     assert [v["wert"] for v in values] == ["n/a", None]
+
+
+async def test_fetch_bewegungsdaten_sends_the_community_id(hass, aioclient_mock):
+    aioclient_mock.get(BEWEGUNGSDATEN_ENDPOINT, json=_bewegungsdaten("KWH", 0.25))
+
+    await _cookie_client(hass).fetch_bewegungsdaten("token", "1", "2", "U001", "von", "bis", "EG1")
+    await _cookie_client(hass).fetch_bewegungsdaten("token", "1", "2", "E002", "von", "bis")
+
+    assert [call[1].query.get("egId") for call in aioclient_mock.mock_calls] == ["EG1", None]
+
+
+COMMUNITIES_URL = f"{ZAEHLPUNKTE_ENDPOINT}/1/2/energiegemeinschaften"
+
+
+async def test_fetch_energy_communities_lists_each_participation_role(hass, aioclient_mock):
+    aioclient_mock.get(
+        COMMUNITIES_URL,
+        json=[
+            {
+                "egId": "EG1",
+                "egName": "Sonnenstrom",
+                "participations": [{"profiles": [{"profileRole": "U01T"}, {"profileRole": "U01T"}]}],
+            },
+            {"egId": "EG2", "participations": [{"profiles": [{"profileRole": "U001"}, {"other": 1}]}, None]},
+            {"egName": "no id", "participations": [{"profiles": [{"profileRole": "U001"}]}]},
+            "garbage",
+        ],
+    )
+
+    participations = await _cookie_client(hass).fetch_energy_communities("token", "1", "2")
+
+    assert participations == [("EG1", "U01T"), ("EG2", "U001")]
+
+
+@pytest.mark.parametrize("body", [{"unexpected": "object"}, []])
+async def test_fetch_energy_communities_without_a_list_returns_nothing(hass, aioclient_mock, body):
+    aioclient_mock.get(COMMUNITIES_URL, json=body)
+
+    assert await _cookie_client(hass).fetch_energy_communities("token", "1", "2") == []
+
+
+async def test_fetch_energy_communities_treats_not_found_as_no_communities(hass, aioclient_mock):
+    aioclient_mock.get(COMMUNITIES_URL, status=404)
+
+    assert await _cookie_client(hass).fetch_energy_communities("token", "1", "2") == []
+
+
+async def test_fetch_energy_communities_reports_other_errors(hass, aioclient_mock):
+    aioclient_mock.get(COMMUNITIES_URL, status=500, text="boom")
+
+    with pytest.raises(ApiError, match="HTTP 500"):
+        await _cookie_client(hass).fetch_energy_communities("token", "1", "2")
 
 
 async def test_fetch_meter_reading_reports_invalid_json(hass, aioclient_mock):

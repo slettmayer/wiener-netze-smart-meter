@@ -30,8 +30,11 @@ Smart home / energy management integration. Bridges the Wiener Netze utility por
 - `G001` -- Restnetzbezug (grid draw)
 - `G003` -- Eigendeckung (PV self-coverage)
 - `E002` -- Einspeisung (feed-in to the grid), only for feed-in meters
+- `U001` / `U01T` -- Überschuss an die Energiegemeinschaft (feed-in to an energy community), only for feed-in meters in a community; requested per community with its `egId`
 
-**Meter type** -- Chosen per config entry (`meter_type`). A `consumption` meter fetches `V002`, `G001` and `G003`; a `feed_in` meter (Einspeisezählpunkt, e.g. of a PV system) fetches only `E002`. Entries created before 2.8.0 have no `meter_type` and are consumption meters.
+**Meter type** -- Chosen per config entry (`meter_type`). A `consumption` meter fetches `V002`, `G001` and `G003`; a `feed_in` meter (Einspeisezählpunkt, e.g. of a PV system) fetches `E002`, plus its community feed-in when it takes part in an energy community. Entries created before 2.8.0 have no `meter_type` and are consumption meters.
+
+**Energiegemeinschaft (Energy Community)** -- An EEG (Erneuerbare-Energie-Gemeinschaft) or BEG (Bürgerenergiegemeinschaft), identified by an `egId` (e.g. `AT00100000000RC100000000000000001`). A meter can take part in several. `GET /user/zaehlpunkte/{geschaeftspartner}/{zaehlpunktnummer}/energiegemeinschaften` lists them as `[{egId, egName, participations: [{profiles: [{profileRole}]}]}]`; a 404 means none. For a feed-in meter the integration fetches the listed `U001`/`U01T` role of each community with `egId`, sums the communities into `feed_in_community`, and imports `E002` minus that sum, per hour, as `feed_in_grid` (only hours both series cover, never below zero).
 
 **Zaehlwerk/Messwert (Meter Reading)** -- Cumulative counter value on the physical meter. Monotonically increasing float in kWh.
 
@@ -51,6 +54,8 @@ Smart home / energy management integration. Bridges the Wiener Netze utility por
 | Eigendeckung (G003) | PV self-coverage | Electricity from rooftop PV consumed on-site |
 | Einspeisung (E002) | Feed-in | Electricity fed into the grid, measured on a separate feed-in meter |
 | Einspeisezählpunkt | Feed-in meter point | Meter point that measures feed-in; added as its own entry with meter type feed-in |
+| Überschuss (U001/U01T) | Surplus | Feed-in that went to an energy community |
+| Energiegemeinschaft (EEG/BEG) | Energy community | Group of meters sharing locally generated energy; identified by an `egId` |
 | Gesamtverbrauch (V002) | Total consumption | Total electricity consumption regardless of source |
 | Messwert | Measurement value | Individual measurement -- counter reading or interval delta |
 | KEYCLOAK_IDENTITY | -- | Session cookie from log.wien Keycloak realm |
@@ -82,7 +87,9 @@ Smart home / energy management integration. Bridges the Wiener Netze utility por
 
 ## Design Decisions
 - Monotonically increasing cumulative sums continued from the last persisted sum in the recorder. Rationale: daily-resetting sums caused negative spikes with `stat_type: change`; monotonic sums work correctly with HA Energy Dashboard's diff-based consumption calculation.
-- Three sequential API calls per fetch for a consumption meter (one per role), one for a feed-in meter. Roles are independent data streams from the same endpoint.
+- Three sequential API calls per fetch for a consumption meter (one per role), one for a feed-in meter, plus a community lookup and one call per community it feeds. Roles are independent data streams from the same endpoint.
+- Communities and their feed-in role are discovered, not configured. Rationale: the portal web app does the same (it reads the participations from the `energiegemeinschaften` endpoint and passes each `egId` to `bewegungsdaten`), and it spares the user from looking up the `egId`. A failed lookup is only logged, so feed-in meters outside a community never fail on it; a failed community fetch fails the run and imports neither community statistic, since a partial sum would understate the community share.
+- There is no role for the feed-in to the grid outside the community, so `feed_in_grid` is derived as `E002` minus the community sum.
 - The meter type is chosen by the user, not detected. Rationale: detecting it needs a meter-list call on a different API (the `api.wstw.at` gateway) that this integration does not use. Role `E002` and the `descriptor.einheit` unit handling follow another integration (DarwinsBuddy/WienerNetzeSmartmeter) that calls the same `bewegungsdaten` endpoint; values in `WH` are converted to kWh.
 - KEYCLOAK_IDENTITY cookie as primary auth. Rationale: simpler than password flow.
 - Password auth scripts the Keycloak login form (authorization code + PKCE) instead of the resource owner password grant. Rationale: log.wien has Direct Access Grants disabled for the `wn-smartmeter` client, so the grant always fails with `unauthorized_client`. The login is identity-first (two-step): the username POST returns a password page with a fresh form action URL, and the theme is JS-rendered (Alpine.js), so the action URL is extracted from the page script, not a `<form>` tag.

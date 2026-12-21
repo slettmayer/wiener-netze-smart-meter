@@ -20,6 +20,7 @@ from .const import (
     METERING_POINTS_ENDPOINT,
     REDIRECT_URI,
     TOKEN_ENDPOINT,
+    ZAEHLPUNKTE_ENDPOINT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -298,8 +299,9 @@ class WienerNetzeApiClient:
         rolle: str,
         zeitpunkt_von: str,
         zeitpunkt_bis: str,
+        eg_id: str | None = None,
     ) -> list[dict]:
-        """Fetch 15-min interval consumption data."""
+        """Fetch 15-min interval consumption data, for one energy community when eg_id is given."""
         params = {
             "geschaeftspartner": geschaeftspartner,
             "zaehlpunktnummer": zaehlpunktnummer,
@@ -312,6 +314,8 @@ class WienerNetzeApiClient:
             # not transformer (Wandler) meters, so this is always false.
             "wandler": "false",
         }
+        if eg_id:
+            params["egId"] = eg_id
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
@@ -344,6 +348,55 @@ class WienerNetzeApiClient:
         if isinstance(einheit, str) and einheit.upper() == "WH":
             values = [_wh_to_kwh(value) for value in values]
         return values
+
+    async def fetch_energy_communities(
+        self,
+        access_token: str,
+        geschaeftspartner: str,
+        zaehlpunktnummer: str,
+    ) -> list[tuple[str, str]]:
+        """Fetch the meter's energy community participations as (egId, profile role) pairs."""
+        url = f"{ZAEHLPUNKTE_ENDPOINT}/{geschaeftspartner}/{zaehlpunktnummer}/energiegemeinschaften"
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+        }
+
+        try:
+            resp = await self._session.get(url, headers=headers)
+        except aiohttp.ClientError as err:
+            raise ApiError(f"Connection error fetching energy communities: {err}") from err
+
+        if resp.status == 404:
+            await self._release(resp)
+            _LOGGER.debug("No energy communities for this meter (HTTP 404)")
+            return []
+        if resp.status != 200:
+            body = await resp.text()
+            _LOGGER.debug("Energy communities request failed: status=%s body=%s", resp.status, body)
+            raise ApiError(f"Energy communities request failed (HTTP {resp.status}): {body[:300]}")
+
+        try:
+            data = await resp.json()
+        except (aiohttp.ClientError, ValueError) as err:
+            await self._release(resp)
+            raise ApiError(f"Invalid energy communities response: {err}") from err
+
+        participations: list[tuple[str, str]] = []
+        for community in data if isinstance(data, list) else []:
+            if not isinstance(community, dict) or not isinstance(community.get("egId"), str):
+                continue
+            for participation in community.get("participations") or []:
+                if not isinstance(participation, dict):
+                    continue
+                for profile in participation.get("profiles") or []:
+                    role = profile.get("profileRole") if isinstance(profile, dict) else None
+                    pair = (community["egId"], role)
+                    if isinstance(role, str) and pair not in participations:
+                        participations.append(pair)
+
+        _LOGGER.debug("Fetched energy community participations: %s", participations)
+        return participations
 
     async def fetch_meter_reading(
         self,
