@@ -230,7 +230,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         result: dict,
         feed_in: dict[datetime, float],
     ) -> None:
-        """Import feed-in to energy communities, and the rest of the feed-in, which goes to the grid."""
+        """Split the feed-in into the share energy communities took and the rest, which went to the grid."""
         try:
             participations = await self._client.fetch_energy_communities(
                 access_token, self._geschaeftspartner, self._zaehlpunktnummer
@@ -248,7 +248,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         if not community_roles:
             return
 
-        per_community: list[dict[datetime, float]] = []
+        surpluses: list[dict[datetime, float]] = []
         for eg_id, roles in community_roles.items():
             # A community may list both roles; only one of them carries data.
             for rolle in roles:
@@ -263,30 +263,37 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                         eg_id,
                     )
                 except ApiError as err:
-                    # Without every community the community sum would be too low and the grid rest too high.
+                    # Without every community the split would be wrong.
                     _LOGGER.warning("Failed to fetch %s for energy community %s: %s", rolle, eg_id, err)
                     result["stats_count"][STAT_FEED_IN_COMMUNITY] = 0
                     result["failed_roles"].append(rolle)
                     return
                 if hourly := _aggregate_to_hourly(values):
-                    per_community.append(hourly)
+                    surpluses.append(hourly)
                     break
             else:
-                # Listed but silent for the whole window, e.g. a participation that
-                # ended: counting it would leave no hour that every community reports.
+                # Listed but silent for the whole window, e.g. a participation that ended.
                 _LOGGER.info("Energy community %s reported no feed-in in the fetched period", eg_id)
 
-        if not per_community:
+        if not surpluses:
+            return
+        if len(surpluses) > 1:
+            # Each community reports its own Restnetzueberschuss; how those combine for a
+            # meter in several communities is unknown, and a guess would import a wrong split.
+            _LOGGER.warning(
+                "The feed-in split is not supported yet for a meter in %d energy communities; "
+                "please report this at https://github.com/slettmayer/wiener-netze-smart-meter/issues",
+                len(surpluses),
+            )
             return
 
-        # Only hours E002 and every community report, so the community series and the
-        # grid rest always cover the same hours. A community that has not reported an
-        # hour yet would make its sum too low and the grid rest too high.
-        covered = set(feed_in).intersection(*(set(hourly) for hourly in per_community))
-        community = {hour: sum(hourly[hour] for hourly in per_community) for hour in covered}
+        # Only hours E002 and the community both report, so both statistics cover the
+        # same hours.
+        surplus = surpluses[0]
+        covered = set(feed_in) & set(surplus)
+        grid = {hour: min(surplus[hour], feed_in[hour]) for hour in covered}
+        community = {hour: feed_in[hour] - grid[hour] for hour in covered}
         result["stats_count"][STAT_FEED_IN_COMMUNITY] = await self._insert_statistics(STAT_FEED_IN_COMMUNITY, community)
-
-        grid = {hour: max(feed_in[hour] - community[hour], 0.0) for hour in covered}
         result["stats_count"][STAT_FEED_IN_GRID] = await self._insert_statistics(STAT_FEED_IN_GRID, grid)
 
     async def _insert_statistics(self, rolle: str, hourly: dict[datetime, float]) -> int:

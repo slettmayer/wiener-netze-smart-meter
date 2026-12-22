@@ -35,7 +35,7 @@ Data flow: HA automation triggers `fetch_data` service -> coordinator authentica
 - See [CONVENTIONS.md](docs/tech/CONVENTIONS.md) for full detail
 
 ## Business Domain
-Austrian smart meter energy integration. Fetches 15-minute Bewegungsdaten (consumption records) from Wiener Netze for three energy roles -- Total (V002), Grid/Restnetzbezug (G001), PV/Eigendeckung (G003) -- or, for a feed-in meter (meter type chosen per entry), Einspeisung (E002), split into feed-in to energy communities (U001/U01T, discovered per `egId`) and the rest -- aggregates to hourly statistics with monotonically increasing cumulative sums for the HA Energy Dashboard. See [Domain Overview](docs/domain/OVERVIEW.md) for terminology and entity details.
+Austrian smart meter energy integration. Fetches 15-minute Bewegungsdaten (consumption records) from Wiener Netze for three energy roles -- Total (V002), Grid/Restnetzbezug (G001), PV/Eigendeckung (G003) -- or, for a feed-in meter (meter type chosen per entry), Einspeisung (E002), split into the share an energy community took and the rest to the grid (Restnetzüberschuss U001/U01T, discovered per `egId`) -- aggregates to hourly statistics with monotonically increasing cumulative sums for the HA Energy Dashboard. See [Domain Overview](docs/domain/OVERVIEW.md) for terminology and entity details.
 
 ## CI/CD
 - **Validate**: ruff lint+format, pytest, hassfest, HACS validation, release-archive build + gate job on every push to `main` and PR (`.github/workflows/validate.yml`)

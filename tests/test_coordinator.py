@@ -213,13 +213,13 @@ async def test_a_feed_in_meter_imports_only_feed_in_data(hass):
     assert [s["state"] for s in stats] == [1.0, 1.0]
 
 
-def _community_client(feed_in: list[dict], community: dict[str, list[dict]], participations: list[tuple[str, str]]):
-    """Build a client for a feed-in meter whose community feed-in values are keyed by egId."""
+def _community_client(feed_in: list[dict], surplus: dict[str, list[dict]], participations: list[tuple[str, str]]):
+    """Build a client for a feed-in meter whose Restnetzueberschuss values are keyed by egId."""
     client = _fake_client(feed_in)
     client.fetch_energy_communities.return_value = participations
 
     async def fetch_bewegungsdaten(token, gp, zpn, rolle, von, bis, eg_id=None):
-        return community[eg_id] if eg_id else feed_in
+        return surplus[eg_id] if eg_id else feed_in
 
     client.fetch_bewegungsdaten.side_effect = fetch_bewegungsdaten
     return client
@@ -239,8 +239,8 @@ async def test_a_feed_in_meter_in_a_community_splits_its_feed_in(hass):
     community_call = client.fetch_bewegungsdaten.await_args_list[-1]
     assert community_call.args[3] == "U01T"
     assert community_call.args[6] == "EG1"
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4, 0.4])
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.6, 0.6])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4, 0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6, 0.6])
     assert hass.data[DOMAIN][entry.entry_id].data["stats_count"] == {
         ROLLE_FEED_IN: 2,
         "feed_in_community": 2,
@@ -248,7 +248,8 @@ async def test_a_feed_in_meter_in_a_community_splits_its_feed_in(hass):
     }
 
 
-async def test_feed_in_to_several_communities_is_summed(hass):
+async def test_a_meter_in_several_communities_gets_no_split(hass, caplog):
+    """How the Restnetzueberschuss of several communities combines is unknown; no guess is imported."""
     client = _community_client(
         _quarter_hours(LOCAL_MIDNIGHT, 4),
         {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1), "EG2": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.05)},
@@ -256,24 +257,12 @@ async def test_feed_in_to_several_communities_is_summed(hass):
     )
     await _setup(hass, client, FEED_IN_DATA)
 
-    await _fetch(hass)
+    response = await _fetch(hass)
 
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
-
-
-async def test_only_hours_every_community_reports_are_imported(hass):
-    client = _community_client(
-        _quarter_hours(LOCAL_MIDNIGHT, 8),
-        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 8, wert=0.1), "EG2": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.05)},
-        [("EG1", "U001"), ("EG2", "U001")],
-    )
-    await _setup(hass, client, FEED_IN_DATA)
-
-    await _fetch(hass)
-
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+    assert response["success"] is True
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+    assert await _total_statistics(hass, GRID_STATISTIC_ID) == []
+    assert "not supported yet for a meter in 2 energy communities" in caplog.text
 
 
 async def test_a_community_without_any_data_does_not_block_the_others(hass):
@@ -287,8 +276,8 @@ async def test_a_community_without_any_data_does_not_block_the_others(hass):
     response = await _fetch(hass)
 
     assert response["success"] is True
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.6])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
     assert hass.data[DOMAIN][entry.entry_id].data["stats_count"][ROLLE_FEED_IN] == 1
 
 
@@ -307,17 +296,18 @@ async def test_a_community_listing_both_roles_uses_the_one_with_data(hass):
     await _fetch(hass)
 
     assert _requested_roles(client) == [ROLLE_FEED_IN, "U001", "U01T"]
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
 
 
-async def test_the_grid_rest_skips_hours_without_community_data_and_is_never_negative(hass):
+async def test_the_split_skips_hours_without_surplus_data_and_is_never_negative(hass):
     feed_in = _quarter_hours(LOCAL_MIDNIGHT, 8)
-    community = _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.3)
-    await _setup(hass, _community_client(feed_in, {"EG1": community}, [("EG1", "U001")]), FEED_IN_DATA)
+    surplus = _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.3)
+    await _setup(hass, _community_client(feed_in, {"EG1": surplus}, [("EG1", "U001")]), FEED_IN_DATA)
 
     await _fetch(hass)
 
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == [0.0]
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == [1.0]
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == [0.0]
 
 
 async def test_a_feed_in_meter_outside_any_community_gets_no_community_statistics(hass):
@@ -428,8 +418,8 @@ async def test_community_hours_follow_the_hours_the_feed_in_reports(hass):
 
     await _fetch(hass)
 
-    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
-    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.6])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
 
 
 async def test_an_empty_feed_in_response_skips_the_community_import(hass):

@@ -31,13 +31,13 @@ ROLLE_FEED_IN = "E002"  # Einspeisung (feed-in to the grid)
 ROLES = [ROLLE_TOTAL, ROLLE_GRID, ROLLE_PV]
 FEED_IN_ROLES = [ROLLE_FEED_IN]
 
-# Überschuss an die Energiegemeinschaft (feed-in to an energy community). The portal
-# reads the role from the meter's community participation, which lists one of these.
+# Restnetzüberschuss: the feed-in the energy community did not take, which went to the
+# grid. The portal reads the role from the meter's community participation, which
+# lists one of these.
 COMMUNITY_FEED_IN_ROLES = ("U001", "U01T")
 
-# Statistic names for feed-in to energy communities and for the rest of the feed-in,
-# which goes to the grid. The rest has no role of its own: it is E002 minus the
-# community share.
+# Statistic names for the feed-in split. The community share has no role of its own:
+# it is E002 minus the Restnetzüberschuss.
 STAT_FEED_IN_COMMUNITY = "feed_in_community"
 STAT_FEED_IN_GRID = "feed_in_grid"
 
