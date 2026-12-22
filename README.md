@@ -6,7 +6,7 @@ Home Assistant custom component that fetches energy consumption data from the Wi
 
 - Fetches 15-minute interval data from Wiener Netze, aggregates to hourly values
 - Three energy roles: **Total** (V002), **Grid/Restnetzbezug** (G001), **PV/Eigendeckung** (G003)
-- Feed-in meters (Einspeisezählpunkt): energy fed into the grid (E002)
+- Feed-in meters (Einspeisezählpunkt): energy fed into the grid (E002), split into the share fed into an energy community (EEG/BEG) and the rest
 - Inserts **external statistics** for the HA Energy Dashboard — no conflicts with HA's auto-recorded statistics
 - Hourly statistics keyed on the UTC timestamps the API delivers — the Energy Dashboard groups them by your local day (CET/CEST) when it displays them
 - Meter reading sensor showing the current counter value (kWh)
@@ -110,8 +110,12 @@ The integration inserts external statistics visible in **Developer Tools → Sta
 | `wiener_netze_smart_meter:grid_*` | G001 | Grid consumption (Restnetzbezug) |
 | `wiener_netze_smart_meter:pv_*` | G003 | PV self-consumption (Eigendeckung) |
 | `wiener_netze_smart_meter:feed_in_*` | E002 | Energy fed into the grid (feed-in meters only) |
+| `wiener_netze_smart_meter:feed_in_community_*` | — | Energy the energy community took: `feed_in` minus `feed_in_grid` (feed-in meters in an EEG/BEG only) |
+| `wiener_netze_smart_meter:feed_in_grid_*` | U001/U01T | The rest of the feed-in, which the community did not take and went to the grid (Restnetzüberschuss; feed-in meters in an EEG/BEG only) |
 
-A consumption meter gets the `total`, `grid` and `pv` statistics; a feed-in meter gets only `feed_in`. Use `feed_in` in the Energy Dashboard as **Return to grid**.
+A consumption meter gets the `total`, `grid` and `pv` statistics; a feed-in meter gets `feed_in`. Use `feed_in` in the Energy Dashboard as **Return to grid**.
+
+A feed-in meter that takes part in an energy community also gets `feed_in_community` and `feed_in_grid`. The integration looks up the meter's communities itself on every fetch. Both cover only the hours for which Wiener Netze already reports the feed-in and the community data; a community without any data in the fetched days, e.g. one the meter has left, is skipped. A meter that feeds more than one community gets no split yet, since it is not known how Wiener Netze reports the rest for several communities; the log says so, and an issue with an example helps. If you want the split in the Energy Dashboard, add `feed_in_community` and `feed_in_grid` as two **Return to grid** sources instead of `feed_in`, so nothing is counted twice. If the split stops, e.g. after you leave the community, switch back to `feed_in` alone, since the split statistics then stop growing while `feed_in` goes on.
 
 To use in the Energy Dashboard: **Settings → Dashboards → Energy → Add consumption/production** and search for `wiener_netze_smart_meter`.
 

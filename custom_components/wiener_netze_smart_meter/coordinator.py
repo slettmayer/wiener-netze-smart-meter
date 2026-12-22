@@ -23,6 +23,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api_client import ApiError, AuthenticationError, WienerNetzeApiClient
 from .const import (
+    COMMUNITY_FEED_IN_ROLES,
     CONF_GESCHAEFTSPARTNER,
     CONF_METER_TYPE,
     CONF_ZAEHLPUNKTNUMMER,
@@ -33,6 +34,9 @@ from .const import (
     METER_TYPE_FEED_IN,
     ROLE_NAMES,
     ROLES,
+    ROLLE_FEED_IN,
+    STAT_FEED_IN_COMMUNITY,
+    STAT_FEED_IN_GRID,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,7 +55,8 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         self._geschaeftspartner = entry.data[CONF_GESCHAEFTSPARTNER]
         self._zaehlpunktnummer = entry.data[CONF_ZAEHLPUNKTNUMMER]
         # Entries created before meter types existed are consumption meters.
-        self._roles = FEED_IN_ROLES if entry.data.get(CONF_METER_TYPE) == METER_TYPE_FEED_IN else ROLES
+        self._is_feed_in = entry.data.get(CONF_METER_TYPE) == METER_TYPE_FEED_IN
+        self._roles = FEED_IN_ROLES if self._is_feed_in else ROLES
         self._fetch_days = DEFAULT_FETCH_DAYS
         self.last_run: dict | None = None
         self.last_successful_run: str | None = None
@@ -157,6 +162,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 _LOGGER.warning("Failed to fetch metering point device: %s", err)
 
         # Fetch and insert statistics for each role
+        hourly_by_role: dict[str, dict[datetime, float]] = {}
         for rolle in self._roles:
             try:
                 values = await self._client.fetch_bewegungsdaten(
@@ -179,6 +185,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 continue
 
             hourly = _aggregate_to_hourly(values)
+            hourly_by_role[rolle] = hourly
             count = await self._insert_statistics(rolle, hourly)
             result["stats_count"][rolle] = count
 
@@ -188,6 +195,11 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
                 ROLE_NAMES.get(rolle, rolle),
                 rolle,
             )
+
+        # Without E002 there is no grid rest, and the community series alone would
+        # move ahead of it.
+        if self._is_feed_in and hourly_by_role.get(ROLLE_FEED_IN):
+            await self._import_community_feed_in(access_token, von, bis, result, hourly_by_role[ROLLE_FEED_IN])
 
         # Fetch meter reading
         try:
@@ -209,6 +221,80 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         result["success"] = not result["failed_roles"]
 
         return result
+
+    async def _import_community_feed_in(
+        self,
+        access_token: str,
+        von: str,
+        bis: str,
+        result: dict,
+        feed_in: dict[datetime, float],
+    ) -> None:
+        """Split the feed-in into the share energy communities took and the rest, which went to the grid."""
+        try:
+            participations = await self._client.fetch_energy_communities(
+                access_token, self._geschaeftspartner, self._zaehlpunktnummer
+            )
+        except ApiError as err:
+            # The lookup runs for every feed-in meter, also those in no community;
+            # it must not turn their imports into failures.
+            _LOGGER.warning("Failed to fetch energy communities: %s", err)
+            return
+
+        community_roles: dict[str, list[str]] = {}
+        for eg_id, rolle in participations:
+            if rolle in COMMUNITY_FEED_IN_ROLES:
+                community_roles.setdefault(eg_id, []).append(rolle)
+        if not community_roles:
+            return
+
+        surpluses: list[dict[datetime, float]] = []
+        for eg_id, roles in community_roles.items():
+            # A community may list both roles; only one of them carries data.
+            for rolle in roles:
+                try:
+                    values = await self._client.fetch_bewegungsdaten(
+                        access_token,
+                        self._geschaeftspartner,
+                        self._zaehlpunktnummer,
+                        rolle,
+                        von,
+                        bis,
+                        eg_id,
+                    )
+                except ApiError as err:
+                    # Without every community the split would be wrong.
+                    _LOGGER.warning("Failed to fetch %s for energy community %s: %s", rolle, eg_id, err)
+                    result["stats_count"][STAT_FEED_IN_COMMUNITY] = 0
+                    result["failed_roles"].append(rolle)
+                    return
+                if hourly := _aggregate_to_hourly(values):
+                    surpluses.append(hourly)
+                    break
+            else:
+                # Listed but silent for the whole window, e.g. a participation that ended.
+                _LOGGER.info("Energy community %s reported no feed-in in the fetched period", eg_id)
+
+        if not surpluses:
+            return
+        if len(surpluses) > 1:
+            # Each community reports its own Restnetzueberschuss; how those combine for a
+            # meter in several communities is unknown, and a guess would import a wrong split.
+            _LOGGER.warning(
+                "The feed-in split is not supported yet for a meter in %d energy communities; "
+                "please report this at https://github.com/slettmayer/wiener-netze-smart-meter/issues",
+                len(surpluses),
+            )
+            return
+
+        # Only hours E002 and the community both report, so both statistics cover the
+        # same hours.
+        surplus = surpluses[0]
+        covered = set(feed_in) & set(surplus)
+        grid = {hour: min(surplus[hour], feed_in[hour]) for hour in covered}
+        community = {hour: feed_in[hour] - grid[hour] for hour in covered}
+        result["stats_count"][STAT_FEED_IN_COMMUNITY] = await self._insert_statistics(STAT_FEED_IN_COMMUNITY, community)
+        result["stats_count"][STAT_FEED_IN_GRID] = await self._insert_statistics(STAT_FEED_IN_GRID, grid)
 
     async def _insert_statistics(self, rolle: str, hourly: dict[datetime, float]) -> int:
         """Build monotonically increasing sums and insert as external statistics."""

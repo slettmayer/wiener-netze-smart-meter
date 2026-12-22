@@ -31,6 +31,9 @@ from .conftest import COOKIE_DATA, ZAEHLPUNKTNUMMER, make_entry
 
 TOTAL_STATISTIC_ID = f"{DOMAIN}:total_12345678"
 FEED_IN_STATISTIC_ID = f"{DOMAIN}:feed_in_12345678"
+COMMUNITY_STATISTIC_ID = f"{DOMAIN}:feed_in_community_12345678"
+GRID_STATISTIC_ID = f"{DOMAIN}:feed_in_grid_12345678"
+FEED_IN_DATA = {**COOKIE_DATA, CONF_METER_TYPE: METER_TYPE_FEED_IN}
 
 # Local midnight in Vienna during summer time is 22:00 UTC, which is exactly how
 # the API reports it: `"zeitpunktVon": "2026-09-19T22:00:00Z"`.
@@ -59,6 +62,7 @@ def _fake_client(values: list[dict], readings: list[dict] | None = None, auth_er
     client.fetch_metering_point_device.return_value = METER_DEVICE
     client.fetch_bewegungsdaten.return_value = values
     client.fetch_meter_reading.return_value = readings if readings is not None else [{"messwert": 12345.678}]
+    client.fetch_energy_communities.return_value = []
     return client
 
 
@@ -207,6 +211,234 @@ async def test_a_feed_in_meter_imports_only_feed_in_data(hass):
     assert _requested_roles(client) == [ROLLE_FEED_IN]
     stats = await _total_statistics(hass, FEED_IN_STATISTIC_ID)
     assert [s["state"] for s in stats] == [1.0, 1.0]
+
+
+def _community_client(feed_in: list[dict], surplus: dict[str, list[dict]], participations: list[tuple[str, str]]):
+    """Build a client for a feed-in meter whose Restnetzueberschuss values are keyed by egId."""
+    client = _fake_client(feed_in)
+    client.fetch_energy_communities.return_value = participations
+
+    async def fetch_bewegungsdaten(token, gp, zpn, rolle, von, bis, eg_id=None):
+        return surplus[eg_id] if eg_id else feed_in
+
+    client.fetch_bewegungsdaten.side_effect = fetch_bewegungsdaten
+    return client
+
+
+async def test_a_feed_in_meter_in_a_community_splits_its_feed_in(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 8),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 8, wert=0.1)},
+        [("EG1", "U01T"), ("EG1", "G003")],
+    )
+    entry = await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    community_call = client.fetch_bewegungsdaten.await_args_list[-1]
+    assert community_call.args[3] == "U01T"
+    assert community_call.args[6] == "EG1"
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4, 0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6, 0.6])
+    assert hass.data[DOMAIN][entry.entry_id].data["stats_count"] == {
+        ROLLE_FEED_IN: 2,
+        "feed_in_community": 2,
+        "feed_in_grid": 2,
+    }
+
+
+async def test_a_meter_in_several_communities_gets_no_split(hass, caplog):
+    """How the Restnetzueberschuss of several communities combines is unknown; no guess is imported."""
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1), "EG2": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.05)},
+        [("EG1", "U001"), ("EG2", "U01T")],
+    )
+    await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+    assert await _total_statistics(hass, GRID_STATISTIC_ID) == []
+    assert "not supported yet for a meter in 2 energy communities" in caplog.text
+
+
+async def test_a_community_without_any_data_does_not_block_the_others(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1), "EG2": []},
+        [("EG1", "U001"), ("EG2", "U001")],
+    )
+    entry = await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
+    assert hass.data[DOMAIN][entry.entry_id].data["stats_count"][ROLLE_FEED_IN] == 1
+
+
+async def test_a_community_listing_both_roles_uses_the_one_with_data(hass):
+    client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
+    client.fetch_energy_communities.return_value = [("EG1", "U001"), ("EG1", "U01T")]
+
+    async def fetch_bewegungsdaten(token, gp, zpn, rolle, von, bis, eg_id=None):
+        if eg_id is None:
+            return _quarter_hours(LOCAL_MIDNIGHT, 4)
+        return _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1) if rolle == "U01T" else []
+
+    client.fetch_bewegungsdaten.side_effect = fetch_bewegungsdaten
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert _requested_roles(client) == [ROLLE_FEED_IN, "U001", "U01T"]
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+
+
+async def test_the_split_skips_hours_without_surplus_data_and_is_never_negative(hass):
+    feed_in = _quarter_hours(LOCAL_MIDNIGHT, 8)
+    surplus = _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.3)
+    await _setup(hass, _community_client(feed_in, {"EG1": surplus}, [("EG1", "U001")]), FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == [1.0]
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == [0.0]
+
+
+async def test_a_feed_in_meter_outside_any_community_gets_no_community_statistics(hass):
+    client = _community_client(_quarter_hours(LOCAL_MIDNIGHT, 4), {}, [("EG1", "G003")])
+    entry = await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert _requested_roles(client) == [ROLLE_FEED_IN]
+    assert hass.data[DOMAIN][entry.entry_id].data["stats_count"] == {ROLLE_FEED_IN: 1}
+
+
+async def test_a_failed_community_lookup_does_not_fail_the_feed_in_import(hass):
+    client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
+    client.fetch_energy_communities.side_effect = ApiError("HTTP 500")
+    await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert [s["state"] for s in await _total_statistics(hass, FEED_IN_STATISTIC_ID)] == [1.0]
+
+
+async def test_a_failed_community_fetch_flags_the_run_and_imports_no_partial_sum(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1)},
+        [("EG1", "U001"), ("EG2", "U001")],
+    )
+    fetch = client.fetch_bewegungsdaten.side_effect
+
+    async def failing_for_eg2(*args):
+        if args[6:] == ("EG2",):
+            raise ApiError("HTTP 500")
+        return await fetch(*args)
+
+    client.fetch_bewegungsdaten.side_effect = failing_for_eg2
+    await _setup(hass, client, FEED_IN_DATA)
+
+    response = await _fetch(hass)
+
+    assert response["success"] is False
+    assert response["error"] == "Failed to fetch role(s): U001"
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+    assert [s["state"] for s in await _total_statistics(hass, FEED_IN_STATISTIC_ID)] == [1.0]
+
+
+async def test_a_partial_import_on_one_of_several_meters_is_not_reported_as_success(hass):
+    await _setup(hass, _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)))
+    failing = _community_client(_quarter_hours(LOCAL_MIDNIGHT, 4), {}, [("EG1", "U001")])
+    fetch = failing.fetch_bewegungsdaten.side_effect
+
+    async def failing_for_communities(*args):
+        if args[6:]:
+            raise ApiError("HTTP 500")
+        return await fetch(*args)
+
+    failing.fetch_bewegungsdaten.side_effect = failing_for_communities
+    await _setup(hass, failing, {**FEED_IN_DATA, CONF_ZAEHLPUNKTNUMMER: "AT0010000000000000001000087654321"})
+
+    response = await _fetch(hass)
+
+    assert [meter["success"] for meter in response["meters"]] == [True, False]
+    assert response["success"] is False
+
+
+async def test_several_meters_that_all_import_report_success(hass):
+    await _setup(hass, _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)))
+    await _setup(
+        hass,
+        _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4)),
+        {**FEED_IN_DATA, CONF_ZAEHLPUNKTNUMMER: "AT0010000000000000001000087654321"},
+    )
+
+    response = await _fetch(hass)
+
+    assert response["success"] is True
+    assert len(response["meters"]) == 2
+
+
+async def test_community_feed_in_is_not_imported_when_the_feed_in_fetch_fails(hass):
+    client = _community_client([], {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1)}, [("EG1", "U001")])
+    fetch = client.fetch_bewegungsdaten.side_effect
+
+    async def failing_for_feed_in(*args):
+        if not args[6:]:
+            raise ApiError("HTTP 500")
+        return await fetch(*args)
+
+    client.fetch_bewegungsdaten.side_effect = failing_for_feed_in
+    await _setup(hass, client, FEED_IN_DATA)
+
+    with pytest.raises(HomeAssistantError, match="E002"):
+        await _fetch(hass)
+
+    client.fetch_energy_communities.assert_not_awaited()
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+
+
+async def test_community_hours_follow_the_hours_the_feed_in_reports(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 8, wert=0.1)},
+        [("EG1", "U001")],
+    )
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.6])
+
+
+async def test_an_empty_feed_in_response_skips_the_community_import(hass):
+    client = _community_client([], {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1)}, [("EG1", "U001")])
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    client.fetch_energy_communities.assert_not_awaited()
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+
+
+async def test_a_consumption_meter_does_not_look_up_communities(hass):
+    client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
+    await _setup(hass, client)
+
+    await _fetch(hass)
+
+    client.fetch_energy_communities.assert_not_awaited()
 
 
 async def test_the_feed_in_statistic_has_a_readable_name(hass):

@@ -75,7 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             if len(results) == 1:
                 return results[0]
-            return {"meters": results, "success": True}
+            return {"meters": results, "success": all(result["success"] for result in results)}
 
         hass.services.async_register(
             DOMAIN,

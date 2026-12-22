@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.11.0
+
+- Add: feed-in meters in an energy community (EEG/BEG) also import the energy the community took as `wiener_netze_smart_meter:feed_in_community_*`, and the rest that went to the grid (Restnetzüberschuss) as `wiener_netze_smart_meter:feed_in_grid_*`. The integration finds the meter's community itself; there is nothing to configure. A meter in more than one community gets no split yet ([#51](https://github.com/slettmayer/wiener-netze-smart-meter/issues/51))
+- Thanks to @gerihouse for the request and the API call that showed the way!
+- Fix: with several meters, the `fetch_data` response reports `success: false` when any meter imported only part of its data; it reported `true` as long as nothing failed outright. Each meter's own result in `meters` is unchanged
+- Fix: a timeout while fetching one data series counts as a failed series, like a connection error, so the series that did arrive are still imported; it used to fail the whole fetch
+
 ## 2.10.0
 
 - Add: both sensors now belong to a **Smart Meter** device per metering point, which shows the meter's manufacturer, model and serial number after the next data fetch. Existing installs keep their entity IDs; only the displayed names change, e.g. "Smart Meter Reading 12345678" becomes "Smart Meter 12345678 Reading". New installs get `sensor.smart_meter_<id>_reading` and `sensor.smart_meter_<id>_import_status`

@@ -14,6 +14,7 @@ API_BASE_URL = "https://service.wienernetze.at/sm/api"
 METERING_POINTS_ENDPOINT = f"{API_BASE_URL}/user/meteringpoints"
 BEWEGUNGSDATEN_ENDPOINT = f"{API_BASE_URL}/user/messwerte/bewegungsdaten"
 METER_READING_ENDPOINT = f"{API_BASE_URL}/user/messwerte/meterReading"
+ZAEHLPUNKTE_ENDPOINT = f"{API_BASE_URL}/user/zaehlpunkte"
 
 MANUFACTURER_PREFIXES = (
     ("SMS", "Siemens"),
@@ -29,6 +30,16 @@ ROLLE_FEED_IN = "E002"  # Einspeisung (feed-in to the grid)
 
 ROLES = [ROLLE_TOTAL, ROLLE_GRID, ROLLE_PV]
 FEED_IN_ROLES = [ROLLE_FEED_IN]
+
+# Restnetzüberschuss: the feed-in the energy community did not take, which went to the
+# grid. The portal reads the role from the meter's community participation, which
+# lists one of these.
+COMMUNITY_FEED_IN_ROLES = ("U001", "U01T")
+
+# Statistic names for the feed-in split. The community share has no role of its own:
+# it is E002 minus the Restnetzüberschuss.
+STAT_FEED_IN_COMMUNITY = "feed_in_community"
+STAT_FEED_IN_GRID = "feed_in_grid"
 
 ROLE_NAMES = {
     ROLLE_TOTAL: "total",
