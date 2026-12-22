@@ -325,6 +325,8 @@ class WienerNetzeApiClient:
             data = await self._get_bewegungsdaten(params, headers, rolle)
         except TimeoutError as err:
             raise ApiError(f"Timeout fetching bewegungsdaten for {rolle}") from err
+        except aiohttp.ClientError as err:
+            raise ApiError(f"Error reading bewegungsdaten for {rolle}: {err}") from err
 
         values = data.get("values", [])
         descriptor = data.get("descriptor")
@@ -368,6 +370,8 @@ class WienerNetzeApiClient:
             data = await self._get_energy_communities(access_token, geschaeftspartner, zaehlpunktnummer)
         except TimeoutError as err:
             raise ApiError("Timeout fetching energy communities") from err
+        except aiohttp.ClientError as err:
+            raise ApiError(f"Error reading energy communities: {err}") from err
 
         participations = _parse_participations(data)
         _LOGGER.debug("Fetched energy community participations: %s", participations)

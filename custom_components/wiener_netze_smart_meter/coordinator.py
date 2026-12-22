@@ -198,8 +198,8 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
 
         # Without E002 there is no grid rest, and the community series alone would
         # move ahead of it.
-        if self._is_feed_in and ROLLE_FEED_IN not in result["failed_roles"]:
-            await self._import_community_feed_in(access_token, von, bis, result, hourly_by_role.get(ROLLE_FEED_IN))
+        if self._is_feed_in and hourly_by_role.get(ROLLE_FEED_IN):
+            await self._import_community_feed_in(access_token, von, bis, result, hourly_by_role[ROLLE_FEED_IN])
 
         # Fetch meter reading
         try:
@@ -228,7 +228,7 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         von: str,
         bis: str,
         result: dict,
-        feed_in: dict[datetime, float] | None,
+        feed_in: dict[datetime, float],
     ) -> None:
         """Import feed-in to energy communities, and the rest of the feed-in, which goes to the grid."""
         try:
@@ -279,15 +279,14 @@ class SmartMeterCoordinator(DataUpdateCoordinator[dict]):
         if not per_community:
             return
 
-        # Only hours every community reports: a community that has not reported an
+        # Only hours E002 and every community report, so the community series and the
+        # grid rest always cover the same hours. A community that has not reported an
         # hour yet would make its sum too low and the grid rest too high.
-        covered = set.intersection(*(set(hourly) for hourly in per_community))
+        covered = set(feed_in).intersection(*(set(hourly) for hourly in per_community))
         community = {hour: sum(hourly[hour] for hourly in per_community) for hour in covered}
         result["stats_count"][STAT_FEED_IN_COMMUNITY] = await self._insert_statistics(STAT_FEED_IN_COMMUNITY, community)
 
-        # Only hours both series cover: an hour the community data does not have yet
-        # would otherwise count its whole feed-in as going to the grid.
-        grid = {hour: max(kwh - community[hour], 0.0) for hour, kwh in (feed_in or {}).items() if hour in community}
+        grid = {hour: max(feed_in[hour] - community[hour], 0.0) for hour in covered}
         result["stats_count"][STAT_FEED_IN_GRID] = await self._insert_statistics(STAT_FEED_IN_GRID, grid)
 
     async def _insert_statistics(self, rolle: str, hourly: dict[datetime, float]) -> int:

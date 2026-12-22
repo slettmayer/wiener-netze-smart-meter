@@ -115,7 +115,7 @@ The integration inserts external statistics visible in **Developer Tools → Sta
 
 A consumption meter gets the `total`, `grid` and `pv` statistics; a feed-in meter gets `feed_in`. Use `feed_in` in the Energy Dashboard as **Return to grid**.
 
-A feed-in meter that takes part in an energy community also gets `feed_in_community` and `feed_in_grid`. The integration looks up the meter's communities itself on every fetch; feed-in to several communities is added up into one statistic. Both cover only the hours for which Wiener Netze already reports data from every community; a community without any data in the fetched days, e.g. one the meter has left, is skipped. If you want the split in the Energy Dashboard, add `feed_in_community` and `feed_in_grid` as two **Return to grid** sources instead of `feed_in`, so nothing is counted twice.
+A feed-in meter that takes part in an energy community also gets `feed_in_community` and `feed_in_grid`. The integration looks up the meter's communities itself on every fetch; feed-in to several communities is added up into one statistic. Both cover only the hours for which Wiener Netze already reports the feed-in and data from every community; a community without any data in the fetched days, e.g. one the meter has left, is skipped. If you want the split in the Energy Dashboard, add `feed_in_community` and `feed_in_grid` as two **Return to grid** sources instead of `feed_in`, so nothing is counted twice.
 
 To use in the Energy Dashboard: **Settings → Dashboards → Energy → Add consumption/production** and search for `wiener_netze_smart_meter`.
 

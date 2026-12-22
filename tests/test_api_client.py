@@ -6,6 +6,7 @@ that do not patch the API client itself.
 """
 
 import json
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
@@ -328,6 +329,25 @@ async def test_fetch_bewegungsdaten_reports_a_timeout_as_an_api_error(hass, aioc
 
     with pytest.raises(ApiError, match="Timeout fetching bewegungsdaten for U001"):
         await _cookie_client(hass).fetch_bewegungsdaten("token", "1", "2", "U001", "von", "bis", "EG1")
+
+
+def _client_with_unreadable_error_body() -> WienerNetzeApiClient:
+    """Build a client whose every request answers HTTP 500 with a body that fails to read."""
+    resp = MagicMock(status=500)
+    resp.text = AsyncMock(side_effect=aiohttp.ClientPayloadError("truncated body"))
+    session = MagicMock()
+    session.get = AsyncMock(return_value=resp)
+    return WienerNetzeApiClient(session, AUTH_METHOD_COOKIE, keycloak_identity="cookie")
+
+
+async def test_fetch_bewegungsdaten_reports_an_unreadable_error_body_as_an_api_error():
+    with pytest.raises(ApiError, match="Error reading bewegungsdaten for U001"):
+        await _client_with_unreadable_error_body().fetch_bewegungsdaten("token", "1", "2", "U001", "von", "bis", "EG1")
+
+
+async def test_fetch_energy_communities_reports_an_unreadable_error_body_as_an_api_error():
+    with pytest.raises(ApiError, match="Error reading energy communities"):
+        await _client_with_unreadable_error_body().fetch_energy_communities("token", "1", "2")
 
 
 async def test_fetch_meter_reading_reports_invalid_json(hass, aioclient_mock):

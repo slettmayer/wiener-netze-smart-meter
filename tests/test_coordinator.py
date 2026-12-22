@@ -418,6 +418,30 @@ async def test_community_feed_in_is_not_imported_when_the_feed_in_fetch_fails(ha
     assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
 
 
+async def test_community_hours_follow_the_hours_the_feed_in_reports(hass):
+    client = _community_client(
+        _quarter_hours(LOCAL_MIDNIGHT, 4),
+        {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 8, wert=0.1)},
+        [("EG1", "U001")],
+    )
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    assert [s["state"] for s in await _total_statistics(hass, COMMUNITY_STATISTIC_ID)] == pytest.approx([0.4])
+    assert [s["state"] for s in await _total_statistics(hass, GRID_STATISTIC_ID)] == pytest.approx([0.6])
+
+
+async def test_an_empty_feed_in_response_skips_the_community_import(hass):
+    client = _community_client([], {"EG1": _quarter_hours(LOCAL_MIDNIGHT, 4, wert=0.1)}, [("EG1", "U001")])
+    await _setup(hass, client, FEED_IN_DATA)
+
+    await _fetch(hass)
+
+    client.fetch_energy_communities.assert_not_awaited()
+    assert await _total_statistics(hass, COMMUNITY_STATISTIC_ID) == []
+
+
 async def test_a_consumption_meter_does_not_look_up_communities(hass):
     client = _fake_client(_quarter_hours(LOCAL_MIDNIGHT, 4))
     await _setup(hass, client)
